@@ -31,6 +31,34 @@
         row.append(node('span', label, 'info-label'), node('span', value === null || value === undefined || value === '' ? '—' : value, 'info-value'));
         parent.append(row);
     }
+    // 中签后复制带正式编号的小纸条（格式同投递页；不含收件人和联系方式，这些只在后台可见）
+    function list(value) { return Array.isArray(value) ? value.filter(Boolean).map(String) : []; }
+    function slipText(entry) {
+        const p = entry.payload && typeof entry.payload === 'object' ? entry.payload : {};
+        const addons = list(p.addons).map(a => /口配/.test(a) ? '口配×' + (p.koupei_qty || 1) : a);
+        const free = list(p.free_items), taboos = list(p.taboos), reqs = list(p.requirements);
+        const lines = ['【送妆小纸条】',
+            '序号：' + entry.order_id,
+            '订单类别：' + (({ '普': '普单', '钞': '钞能力单', '三倍钞': '三倍钞' })[entry.pool] || entry.pool || ''),
+            '尺寸：' + (p.size_label || ({ '3fen': '三分', '4fen': '四分' })[p.size] || ''),
+            '妆面类别：' + (p.makeup_label || ''),
+            '娃社+官名+肤色：' + (p.doll_info || ''),
+            '属性：' + (p.attribute || '不填'),
+            '性别：' + (p.gender || ''),
+            '色系：' + (p.color_scheme || '')];
+        if (taboos.length) lines.push('禁忌：' + taboos.join('、'));
+        if (reqs.length) lines.push('要求：' + reqs.join('、'));
+        lines.push('加购项：' + (addons.length ? addons.join('、') : '无'),
+            '免费项：' + (free.length ? free.join('、') : '自由发挥'),
+            '闪粉：' + (p.glitter || '否'),
+            '随箱物品：' + (p.accessories || '无'),
+            '闲鱼ID：' + (p.xianyu_id || ''),
+            '快递：' + (p.shipping || ''),
+            '',
+            '计价金额：' + (Number.isFinite(entry.price) ? '¥' + entry.price : '待确认'),
+            '（面纹价格待店主确认；收件人和联系方式已在投递时登记）');
+        return lines.join('\n');
+    }
     function showMessage(text) {
         result.classList.add('show');
         result.replaceChildren(node('p', text, 'no-result'));
@@ -69,6 +97,15 @@
                 catch { copy.textContent = '复制未成功，请选中编号复制'; }
             });
             card.append(copy);
+            if (!demo && entry.payload && typeof entry.payload === 'object') {
+                const slip = node('button', '复制完整小纸条', 'copy-btn');
+                slip.type = 'button';
+                slip.addEventListener('click', async () => {
+                    try { await navigator.clipboard.writeText(slipText(entry)); slip.textContent = '小纸条已复制'; }
+                    catch { slip.textContent = '复制未成功，请截图本页发给阿发'; }
+                });
+                card.append(slip);
+            }
         }
         card.append(node('p', '需要修改资料，请联系阿发核验处理。', 'search-hint'));
         result.classList.add('show');
