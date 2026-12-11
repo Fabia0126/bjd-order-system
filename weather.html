@@ -166,6 +166,10 @@
             background: #f0f5fa;
             border: 1px solid #d8e4ef;
         }
+        .cal-day.damp {
+            background: #f2f6f1;
+            border: 1px solid #d6e3d2;
+        }
         .cal-day.today {
             border: 2px solid #d485a8 !important;
             box-shadow: 0 0 0 2px rgba(212, 133, 168, 0.2);
@@ -226,6 +230,7 @@
         }
         .summary-num.sunny-num { color: #e8a735; }
         .summary-num.rainy-num { color: #5ba8c8; }
+        .summary-num.damp-num { color: #7fa37a; }
         .summary-label {
             font-size: 12px;
             color: #999;
@@ -260,6 +265,7 @@
         }
         .legend-dot.sunny-dot { background: #fff3d0; border: 1px solid #f0d888; }
         .legend-dot.rainy-dot { background: #e4eef6; border: 1px solid #c8d8e8; }
+        .legend-dot.damp-dot { background: #e6efe3; border: 1px solid #c6d8c1; }
         .legend-dot.today-dot { border: 2px solid #d485a8; background: white; }
 
         /* Note */
@@ -376,32 +382,38 @@
 
                 const DAY_START = 10;
                 const DAY_END = 18;
+                const DAMP_HUMIDITY = 75;
 
                 const dayMap = {};
                 for (let i = 0; i < times.length; i++) {
                     const hour = Number(times[i].slice(11, 13));
-                    if (hour < DAY_START || hour >= DAY_END) continue;
-
                     const key = times[i].slice(0, 10);
-                    if (!dayMap[key]) dayMap[key] = { codes: [], precips: [], humidities: [] };
+                    if (!dayMap[key]) dayMap[key] = { codes: [], precips: [], humidities: [], allPrecip: 0, allHours: 0 };
+                    if (precip[i] != null) { dayMap[key].allPrecip += precip[i]; }
+                    dayMap[key].allHours++;
+                    if (hour < DAY_START || hour >= DAY_END) continue;
                     dayMap[key].codes.push(codes[i]);
-                    dayMap[key].precips.push(precip[i]);
-                    dayMap[key].humidities.push(humidity[i]);
+                    dayMap[key].precips.push(precip[i] || 0);
+                    if (humidity[i] != null) dayMap[key].humidities.push(humidity[i]);
                 }
 
                 const allDates = Object.keys(dayMap).sort();
                 for (const key of allDates) {
                     const d = dayMap[key];
+                    if (!d.codes.length || d.allHours < 20) continue;   // 数据不完整的日子不判定
                     const maxCode = Math.max(...d.codes);
-                    const totalPrecip = d.precips.reduce((a, b) => a + b, 0);
-                    const maxHumidity = Math.max(...d.humidities);
-                    const rainy = maxCode >= 50 && totalPrecip >= 1;
+                    const dayPrecip = d.precips.reduce((a, b) => a + b, 0);
+                    const avgHumidity = d.humidities.length ? Math.round(d.humidities.reduce((a, b) => a + b, 0) / d.humidities.length) : 0;
+                    // 12/12 阿发：全天（含夜里）下过雨就算雨；白天有毛毛雨也算；没雨但白天平均湿度≥75%算潮
+                    const rainy = d.allPrecip >= 1 || (maxCode >= 51 && dayPrecip >= 0.2);
+                    const damp = !rainy && avgHumidity >= DAMP_HUMIDITY;
 
                     weatherData[key] = {
                         code: maxCode,
-                        precip: Math.round(totalPrecip * 10) / 10,
-                        humidity: maxHumidity,
-                        rainy
+                        precip: Math.round(d.allPrecip * 10) / 10,
+                        humidity: avgHumidity,
+                        rainy,
+                        damp
                     };
                 }
             }
@@ -428,14 +440,14 @@
             if (todayData) {
                 const emoji = weatherEmoji(todayData.code);
                 const status = statusText(todayData.code);
-                const workable = !todayData.rainy;
+                const workable = !todayData.rainy && !todayData.damp;
                 html += `
                 <div class="today-card">
                     <div class="today-emoji">${emoji}</div>
                     <div class="today-info">
                         <div class="today-label">今日天气</div>
-                        <div class="today-status">${status} · ${workable ? '可施工 ✓' : '不宜施工'}</div>
-                        <div class="today-detail">白天降水 ${todayData.precip}mm</div>
+                        <div class="today-status">${status} · ${workable ? '可施工 ✓' : (todayData.damp ? '潮湿 · 慎施工' : '不宜施工')}</div>
+                        <div class="today-detail">全天降水 ${todayData.precip}mm</div>
                     </div>
                     <div class="today-humidity">
                         <div class="humidity-value">${todayData.humidity}%</div>
@@ -479,6 +491,7 @@
             // Day cells
             let sunnyCount = 0;
             let rainyCount = 0;
+            let dampCount = 0;
             const today = new Date();
             const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
 
@@ -493,12 +506,12 @@
                 let content = '';
 
                 if (data) {
-                    cls += data.rainy ? ' rainy' : ' sunny';
+                    cls += data.rainy ? ' rainy' : (data.damp ? ' damp' : ' sunny');
                     if (isToday) cls += ' today';
                     if (isForecast) cls += ' forecast';
 
-                    const emoji = data.rainy ? '🌧️' : '☀️';
-                    if (data.rainy) rainyCount++; else sunnyCount++;
+                    const emoji = data.rainy ? '🌧️' : (data.damp ? '💧' : '☀️');
+                    if (data.rainy) rainyCount++; else if (data.damp) dampCount++; else sunnyCount++;
 
                     content = `
                         <span class="day-num">${d}</span>
@@ -526,12 +539,18 @@
                     </div>
                     <div class="summary-divider"></div>
                     <div class="summary-item">
+                        <div class="summary-num damp-num">${dampCount}</div>
+                        <div class="summary-label">💧 潮湿</div>
+                    </div>
+                    <div class="summary-divider"></div>
+                    <div class="summary-item">
                         <div class="summary-num rainy-num">${rainyCount}</div>
                         <div class="summary-label">🌧️ 雨天</div>
                     </div>
                 </div>
                 <div class="legend">
                     <div class="legend-item"><div class="legend-dot sunny-dot"></div>晴天</div>
+                    <div class="legend-item"><div class="legend-dot damp-dot"></div>潮湿</div>
                     <div class="legend-item"><div class="legend-dot rainy-dot"></div>雨天</div>
                     <div class="legend-item"><div class="legend-dot today-dot"></div>今天</div>
                 </div>
@@ -540,7 +559,7 @@
             // Note
             html += `
             <div class="note-card">
-                工期按晴天计算，连续阴雨天气会适当延长。仅统计工作时段（10:00-18:00）降雨情况，降水不足1mm的毛毛雨不计，夜间降雨不影响晴天判定。日历中半透明的日期为天气预报（仅供参考）。湿度为白天最高相对湿度。
+                工期按晴天计算，雨天和潮湿天气会适当延长。全天（含夜间）降水达到1mm、或白天有降雨即记为雨天；没有降雨但白天（10:00-18:00）平均湿度达到75%记为潮湿，不利于定妆干燥。日历中半透明的日期为天气预报（仅供参考）。湿度为白天平均相对湿度。
             </div>
             <div style="text-align:center;padding:12px 0 20px;font-size:11px;color:rgba(255,255,255,0.7);line-height:1.6;">
                 气象数据由 <a href="https://open-meteo.com/" target="_blank" rel="noopener" style="color:rgba(255,255,255,0.9);text-decoration:underline;">Open-Meteo</a> 提供<br>
