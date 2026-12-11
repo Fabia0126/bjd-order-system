@@ -68,6 +68,7 @@ async function fetchOrders() {
         allOrders = rawOrders.map(escOrder);
         renderOrders(currentFilter);
         updateStats();
+        loadTriplePending();
         consecutiveFetchFails = 0;
         if (!lastFetchOk) {
             lastFetchOk = true;
@@ -165,8 +166,68 @@ function generateOrderId() {
 }
 
 // 渲染订单列表
+// ===== 三倍直送待审核（12/11 阿发要求从开奖台移回待审核） =====
+let triplePending = [];
+async function loadTriplePending() {
+    try {
+        const { data, error } = await supabaseClient.rpc('admin_triple');
+        if (error) throw error;
+        triplePending = (data || []).filter(r => r.status === 'reviewing');
+    } catch (e) {
+        console.error('三倍直送读取失败', e);
+        triplePending = [];
+    }
+    renderTriplePending();
+}
+
+function renderTriplePending() {
+    const box = document.getElementById('triplePending');
+    if (!box) return;
+    const show = triplePending.length > 0 && (currentFilter === 'all' || currentFilter === 'pending');
+    box.hidden = !show;
+    if (!show) { box.innerHTML = ''; return; }
+    box.innerHTML = `
+        <div class="order-card" style="cursor:default;border:1.5px solid #e8a855;">
+            <div class="order-header">
+                <span class="order-id">⚡ 三倍直送待审核</span>
+                <span class="order-status status-pending">${triplePending.length} 单</span>
+            </div>
+            ${triplePending.map(r => {
+                const p = r.payload || {};
+                return `
+                <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px dashed #eee;flex-wrap:wrap;">
+                    <div style="flex:1;min-width:180px;font-size:14px;line-height:1.6;">
+                        <b>${esc(r.xianyu_id)}</b> · ¥${esc(r.price)}<br>
+                        <span style="color:#888;font-size:12px;">${esc(p.doll_info || '')} ${esc(p.size || '')} · ${r.received_at ? formatTime(r.received_at) : ''}</span>
+                    </div>
+                    <button class="btn-approve" style="padding:6px 14px;" onclick="approveTriple('${esc(r.entry_id)}', this)">✓ 通过</button>
+                    <button class="btn-reject" style="padding:6px 14px;" onclick="rejectTriple('${esc(r.entry_id)}', this)">✗ 拒绝</button>
+                </div>`;
+            }).join('')}
+        </div>`;
+}
+
+async function approveTriple(entryId, btn) {
+    const r = triplePending.find(x => x.entry_id === entryId);
+    if (!r || !confirm(`通过 ${r.xianyu_id} 的三倍直送？`)) return;
+    btn.disabled = true;
+    const { error } = await supabaseClient.rpc('approve_triple', { p_entry: entryId });
+    if (error) { alert('通过失败：' + error.message); btn.disabled = false; return; }
+    fetchOrders();
+}
+
+async function rejectTriple(entryId, btn) {
+    const r = triplePending.find(x => x.entry_id === entryId);
+    if (!r || !confirm(`拒绝 ${r.xianyu_id} 的三倍直送？`)) return;
+    btn.disabled = true;
+    const { error } = await supabaseClient.rpc('reject_entry', { p_entry: entryId, p_reason: '' });
+    if (error) { alert('拒绝失败：' + error.message); btn.disabled = false; return; }
+    loadTriplePending();
+}
+
 function renderOrders(filter = 'all') {
     const orderList = document.getElementById('orderList');
+    renderTriplePending();
 
     let filtered = allOrders;
     if (filter !== 'all') {
@@ -382,6 +443,7 @@ async function reissueToken(orderId) {
         const msg = String(error.message || '');
         if (msg.includes('no_entry')) alert('这一单是 11/28 以前的旧订单，没有查询凭据，请让买家用手机号查询。');
         else if (msg.includes('forbidden')) alert('没有管理员权限，请重新登录。');
+        else if (msg.includes('Could not find') || error.code === 'PGRST202') alert('这个功能数据库那边还没装好，等陆循装完再用。');
         else alert('生成失败：' + msg);
         return;
     }
