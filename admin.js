@@ -309,6 +309,18 @@ function openOrder(id) {
                 <div class="detail-row"><span class="detail-label">总价</span><span class="detail-value" style="color: #d485a8; font-size: 18px;">${order.total_price}</span></div>
             </div>
         </div>
+        ${order.order_id ? `
+        <div class="detail-section">
+            <h3>查询凭据</h3>
+            <div class="detail-content">
+                <p style="margin:0 0 8px;font-size:13px;color:#888;line-height:1.6;">原凭据只存了加密指纹，无法找回。买家丢了凭据时点下面的按钮换一串新的发给他，旧的会立即失效。</p>
+                <button onclick="reissueToken('${order.order_id}')" style="padding:6px 14px;font-size:13px;border:1px solid #d485a8;border-radius:8px;background:white;color:#d485a8;cursor:pointer;">重新生成查询凭据</button>
+                <div id="reissueBox" style="display:none;margin-top:10px;">
+                    <textarea id="reissueToken" readonly style="width:100%;box-sizing:border-box;padding:10px;border:1.5px solid #e8e0eb;border-radius:8px;font-family:monospace;font-size:13px;resize:none;" rows="2"></textarea>
+                    <button onclick="copyReissuedToken()" style="margin-top:6px;padding:6px 14px;font-size:13px;border:none;border-radius:8px;background:#d485a8;color:white;cursor:pointer;">复制凭据</button>
+                </div>
+            </div>
+        </div>` : ''}
     `;
 
     const nextStatuses = STATUS_FLOW[order.status] || [];
@@ -360,6 +372,33 @@ async function confirmReject(id) {
     const overlay = document.querySelector('.reject-dialog-overlay');
     if (overlay) overlay.remove();
     await updateOrderStatus(id, 'rejected', reason);
+}
+
+// 重新生成查询凭据（买家丢了凭据时用；旧凭据立即失效）
+async function reissueToken(orderId) {
+    if (!confirm(`确定给 ${orderId} 重新生成查询凭据吗？\n\n旧凭据会立即失效，新凭据只显示这一次，请马上复制发给买家。`)) return;
+    const { data, error } = await supabaseClient.rpc('admin_reissue_token', { p_order_id: orderId });
+    if (error) {
+        const msg = String(error.message || '');
+        if (msg.includes('no_entry')) alert('这一单是 11/28 以前的旧订单，没有查询凭据，请让买家用手机号查询。');
+        else if (msg.includes('forbidden')) alert('没有管理员权限，请重新登录。');
+        else alert('生成失败：' + msg);
+        return;
+    }
+    const box = document.getElementById('reissueBox');
+    const ta = document.getElementById('reissueToken');
+    if (!box || !ta) return;
+    ta.value = data;
+    box.style.display = 'block';
+    ta.focus(); ta.select();
+}
+
+async function copyReissuedToken() {
+    const ta = document.getElementById('reissueToken');
+    if (!ta || !ta.value) return;
+    try { await navigator.clipboard.writeText(ta.value); }
+    catch (e) { ta.select(); document.execCommand('copy'); }
+    alert('已复制，发给买家吧');
 }
 
 function editWorkStartTime(id, currentTime) {
